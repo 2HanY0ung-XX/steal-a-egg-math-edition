@@ -12,10 +12,13 @@ const R = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const pick = a => a[R(0, a.length - 1)];
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const rooms = new Map();
-const BASES = [[130,130],[600,110],[1070,130],[130,770],[600,790],[1070,770]];
+const BASES = [[120,150],[330,150],[120,450],[330,450],[120,750],[330,750]];
 const COLORS = ['#ef5350','#42a5f5','#ffca28','#ab47bc','#ff7043','#26c6da'];
 const INCOME = [0, 1, 3, 8];
-const GAME_SEC = 300;
+const GAME_SEC = 420;
+const HATCH = [0, 10, 20, 35];
+// 지역별 둥지 x좌표, 수호동물 속도
+const ZONES = [{ x: 850, speed: 185 }, { x: 1550, speed: 250 }, { x: 2350, speed: 320 }];
 
 // ---------- 평균과 가능성 문제 ----------
 function nums(ans, unit) {
@@ -60,8 +63,8 @@ function question(level) {
 // ---------- 게임 ----------
 let eggId = 0;
 function nestEgg(spot) {
-  const a = spot / 8 * Math.PI * 2, r = Math.random();
-  return { id: ++eggId, lv: r < .6 ? 1 : r < .9 ? 2 : 3, x: 600 + Math.cos(a) * 85, y: 450 + Math.sin(a) * 85, spot, owner: null, carrier: null };
+  const z = Math.floor(spot / 4), a = (spot % 4) / 4 * Math.PI * 2;
+  return { id: ++eggId, lv: z + 1, x: ZONES[z].x + Math.cos(a) * 75, y: 450 + Math.sin(a) * 75, spot, owner: null, carrier: null, pet: false, ready: 0 };
 }
 const say = (p, text) => io.to(p.id).emit('msg', text);
 const eggPos = (slot, i) => ({ x: BASES[slot][0] - 54 + (i % 4) * 36, y: BASES[slot][1] - 14 + Math.floor(i / 4) * 40 });
@@ -69,11 +72,11 @@ const eggPos = (slot, i) => ({ x: BASES[slot][0] - 54 + (i % 4) * 36, y: BASES[s
 function start(room) {
   room.playing = true;
   room.left = GAME_SEC;
-  room.eggs = [...Array(8).keys()].map(nestEgg);
+  room.eggs = [...Array(12).keys()].map(nestEgg);
   room.respawn = [];
-  room.fox = { x: 770, y: 450, a: 0 };
+  room.guards = ZONES.map(z => ({ x: z.x, y: 450, hx: z.x, speed: z.speed, target: null }));
   for (const p of room.players.values()) {
-    Object.assign(p, { x: BASES[p.slot][0], y: BASES[p.slot][1], coins: 0, shield: 0, ready: 0, speed: 200, carry: null, pending: null, streak: 0, dir: { x: 0, y: 0 } });
+    Object.assign(p, { x: BASES[p.slot][0], y: BASES[p.slot][1], coins: 0, shield: 0, ready: 0, speed: 200, swing: 0, carry: null, pending: null, streak: 0, dir: { x: 0, y: 0 } });
   }
   io.to(room.code).emit('start');
 }
@@ -101,11 +104,18 @@ function action(room, p) {
     if (Date.now() < p.ready) return say(p, '보호막 충전 중이에요');
     return ask(p, 2, () => { p.shield = Date.now() + 30000; p.ready = Date.now() + 75000; });
   }
-  if (dist(p, { x: bx + 70, y: by + 60 }) < 40) {
-    if (p.speed >= 280) return say(p, '최고 속도예요');
-    if (p.coins < 100) return say(p, '100코인이 필요해요');
-    p.coins -= 100; p.speed += 20;
-    return say(p, '👟 더 빨라졌어요!');
+  const egg = room.eggs.find(e => e.owner === p.id && !e.pet && !e.carrier && dist(p, e) < 45);
+  if (egg) {
+    if (Date.now() < egg.ready) return say(p, '아직 부화 중이에요');
+    egg.pet = true;
+    return say(p, '🐣 부화 성공! 펫이 코인을 벌어요');
+  }
+  const victim = [...room.players.values()].find(o => o !== p && o.carry && dist(p, o) < 70);
+  if (victim && Date.now() > p.swing) {
+    p.swing = Date.now() + 4000;
+    drop(room, victim);
+    say(victim, `🏏 ${p.name}님의 뿅망치에 맞았어요!`);
+    return say(p, '🏏 뿅! 알을 떨어뜨렸어요');
   }
   const e = room.eggs.filter(e => e.owner !== p.id && !e.carrier).sort((a, b) => dist(p, a) - dist(p, b))[0];
   if (!e || !canTake(room, p, e)) return;
@@ -120,35 +130,41 @@ function action(room, p) {
 
 function tick(room, dt) {
   const list = [...room.players.values()];
-  const f = room.fox;
-  f.a += dt * .9; f.x = 600 + Math.cos(f.a) * 170; f.y = 450 + Math.sin(f.a) * 170;
+  room.guards.forEach((g, z) => {
+    const t = list.find(p => { const e = room.eggs.find(e => e.id === p.carry); return e && e.spot !== null && Math.floor(e.spot / 4) === z; });
+    const goal = t || { x: g.hx, y: 450 };
+    const d = dist(g, goal), step = Math.min(d, g.speed * dt);
+    if (d) { g.x += (goal.x - g.x) / d * step; g.y += (goal.y - g.y) / d * step; }
+    g.target = t ? t.id : null;
+    if (t && dist(g, t) < 34) { drop(room, t); say(t, '💥 수호동물에게 잡혔어요! 러닝머신으로 속도를 올려요'); }
+  });
   for (const p of list) {
     if (!p.pending) {
       const s = p.speed - (p.carry ? 35 : 0);
-      p.x = Math.max(20, Math.min(1180, p.x + p.dir.x * s * dt));
+      p.x = Math.max(20, Math.min(2780, p.x + p.dir.x * s * dt));
       p.y = Math.max(20, Math.min(880, p.y + p.dir.y * s * dt));
     } else if (p.pending.until < Date.now()) { p.pending = null; io.to(p.id).emit('close'); }
+    if (dist(p, { x: BASES[p.slot][0] + 70, y: BASES[p.slot][1] + 60 }) < 35) p.speed = Math.min(380, p.speed + 4 * dt);
     if (!p.carry) continue;
     const e = room.eggs.find(e => e.id === p.carry);
     e.x = p.x; e.y = p.y - 30;
     const o = room.players.get(e.owner);
     const [bx, by] = BASES[p.slot];
     if (o && dist(o, p) < 36) { drop(room, p); say(p, '😵 주인에게 잡혔어요'); say(o, '💪 알을 되찾았어요!'); }
-    else if (!e.owner && dist(f, p) < 34) { drop(room, p); say(p, '🦊 여우에게 들켰어요!'); }
     else if (Math.abs(p.x - bx) < 90 && Math.abs(p.y - by) < 70) {
-      if (e.spot !== null) room.respawn.push({ spot: e.spot, at: Date.now() + 6000 });
+      if (e.spot !== null) { room.respawn.push({ spot: e.spot, at: Date.now() + 12000 }); e.ready = Date.now() + HATCH[e.lv] * 1000; }
       const used = room.eggs.filter(x => x.owner === p.id).map(x => x.slot);
       const i = [...Array(8).keys()].find(i => !used.includes(i));
       Object.assign(e, eggPos(p.slot, i), { owner: p.id, slot: i, spot: null, carrier: null });
       p.carry = null;
-      say(p, '🎉 알이 둥지에 도착!');
+      say(p, e.pet ? '🎉 펫을 데려왔어요!' : '🎉 둥지 도착! 시간이 되면 행동 버튼으로 부화');
     }
   }
   room.respawn = room.respawn.filter(r => r.at > Date.now() || !room.eggs.push(nestEgg(r.spot)));
 }
 
-const score = (room, p) => p.coins + room.eggs.filter(e => e.owner === p.id && !e.carrier).reduce((s, e) => s + INCOME[e.lv] * 20, 0);
-const view = (room, p) => ({ id: p.id, name: p.name, slot: p.slot, x: p.x, y: p.y, coins: p.coins, score: score(room, p), shield: p.shield > Date.now() });
+const score = (room, p) => p.coins + room.eggs.filter(e => e.owner === p.id && e.pet && !e.carrier).reduce((s, e) => s + INCOME[e.lv] * 20, 0);
+const view = (room, p) => ({ id: p.id, name: p.name, slot: p.slot, x: p.x, y: p.y, coins: p.coins, score: score(room, p), shield: p.shield > Date.now(), speed: Math.floor(p.speed), carrying: !!p.carry });
 function lobby(room) {
   io.to(room.code).emit('lobby', { code: room.code, host: room.host, playing: room.playing, players: [...room.players.values()].map(p => ({ id: p.id, name: p.name })) });
 }
@@ -162,10 +178,10 @@ setInterval(() => {
     if (n % 20 === 0) {
       room.left--;
       for (const p of room.players.values())
-        p.coins += room.eggs.filter(e => e.owner === p.id && !e.carrier).reduce((s, e) => s + INCOME[e.lv], 0);
+        p.coins += room.eggs.filter(e => e.owner === p.id && e.pet && !e.carrier).reduce((s, e) => s + INCOME[e.lv], 0);
     }
     const players = [...room.players.values()].map(p => view(room, p));
-    io.to(room.code).emit('state', { left: room.left, players, eggs: room.eggs.map(({ id, lv, x, y }) => ({ id, lv, x, y })), fox: room.fox });
+    io.to(room.code).emit('state', { left: room.left, players, eggs: room.eggs.map(e => ({ id: e.id, lv: e.lv, x: e.x, y: e.y, pet: e.pet, held: !!e.carrier, t: e.owner && !e.pet ? Math.max(0, Math.ceil((e.ready - Date.now()) / 1000)) : -1 })), guards: room.guards.map(({ x, y }) => ({ x, y })) });
     if (room.left <= 0) {
       room.playing = false;
       io.to(room.code).emit('over', players.sort((a, b) => b.score - a.score));
