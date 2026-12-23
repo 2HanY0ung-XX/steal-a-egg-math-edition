@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
@@ -5,7 +6,8 @@
 <style>
 *{box-sizing:border-box;font-family:system-ui,sans-serif}
 body{margin:0;background:#2b2350;color:#222;height:100dvh;overflow:hidden;touch-action:none}
-canvas{width:100%;height:100%;object-fit:contain}
+canvas{width:100%;height:100%;display:block}
+#hud{position:fixed;top:8px;left:0;right:0;text-align:center;color:#fff;font-weight:bold;font-size:20px;text-shadow:0 2px 4px #000;pointer-events:none}
 .box{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,420px);max-height:92dvh;overflow:auto;background:#fff8e6;border:5px solid #ffb300;border-radius:22px;padding:18px;text-align:center}
 input,button{width:100%;margin:5px 0;padding:11px;font-size:17px;border-radius:12px;border:2px solid #ccc}
 button{background:#ffd54f;border:0;font-weight:bold;cursor:pointer}
@@ -21,15 +23,17 @@ button{background:#ffd54f;border:0;font-weight:bold;cursor:pointer}
 <button id="join">참가하기</button></div>
 <div class="box" id="lobby" hidden><h2>방 코드 <span id="rc"></span></h2><div id="list"></div><button id="go">게임 시작 (5분)</button><p>이동: 방향키/WASD/화면 끌기<br>행동: 스페이스/E/행동 버튼</p></div>
 <div class="box" id="quiz" hidden><h3 id="q"></h3><div id="ch"></div></div>
+<div id="hud"></div>
 <div id="msg" hidden></div>
 <button id="act" hidden>행동</button>
 <script src="/socket.io/socket.io.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const socket = io(), ctx = $('cv').getContext('2d');
+const socket = io();
 const BASES = [[130,130],[600,110],[1070,130],[130,770],[600,790],[1070,770]];
 const COLORS = ['#ef5350','#42a5f5','#ffca28','#ab47bc','#ff7043','#26c6da'];
-let state = null, shown = {}, timer;
+let state = null, timer;
 const show = (id, on) => $(id).hidden = !on;
 function toast(t) { $('msg').textContent = t; show('msg', true); clearTimeout(timer); timer = setTimeout(() => show('msg', false), 3500); }
 $('make').onclick = () => socket.emit('join', { name: $('name').value, create: true });
@@ -42,7 +46,7 @@ socket.on('lobby', r => {
   $('list').textContent = r.players.map(p => (p.id === r.host ? '👑 ' : '🐣 ') + p.name).join('   ');
   show('go', r.host === socket.id);
 });
-socket.on('start', () => { shown = {}; show('lobby', false); show('act', true); });
+socket.on('start', () => { show('lobby', false); show('act', true); });
 socket.on('state', s => state = s);
 socket.on('ask', d => {
   stop(); $('q').textContent = d.q; $('ch').textContent = '';
@@ -83,40 +87,161 @@ $('cv').onpointermove = e => { if (drag) move((e.clientX - drag.x) / 40, (e.clie
 $('cv').onpointerup = $('cv').onpointercancel = stop;
 $('act').onpointerdown = () => socket.emit('action');
 
-function text(t, x, y, size = 18, color = '#fff') {
-  ctx.font = `bold ${size}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 4; ctx.strokeStyle = '#0008'; ctx.strokeText(t, x, y);
-  ctx.fillStyle = color; ctx.fillText(t, x, y);
+const T = THREE;
+const renderer = new T.WebGLRenderer({ canvas: $('cv'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+const scene = new T.Scene();
+scene.background = new T.Color('#9bdcff');
+scene.fog = new T.Fog('#9bdcff', 1100, 2200);
+const camera = new T.PerspectiveCamera(50, 1, 1, 3000);
+scene.add(new T.HemisphereLight('#ffffff', '#5a8a4a', .75));
+const sun = new T.DirectionalLight('#fff2cc', .7);
+sun.position.set(300, 700, 200);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -800, right: 800, top: 700, bottom: -700, far: 1600 });
+scene.add(sun);
+
+const mat = (color, o) => new T.MeshLambertMaterial({ color, ...o });
+function mesh(geo, color, x, y, z, parent = scene, o) {
+  const m = new T.Mesh(geo, mat(color, o));
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
 }
-function oval(x, y, rx, ry, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fill(); }
-function draw() {
+const box = (w, h, d) => new T.BoxGeometry(w, h, d);
+const ball = r => new T.SphereGeometry(r, 18, 14);
+const cyl = (a, b, h) => new T.CylinderGeometry(a, b, h, 24);
+const wx = x => x - 600, wz = y => y - 450;
+
+function label(text, y, parent, w = 90) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.font = 'bold 60px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 10; g.strokeStyle = '#000a'; g.strokeText(text, 256, 64);
+  g.fillStyle = '#fff'; g.fillText(text, 256, 64);
+  const sp = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(c), depthTest: false }));
+  sp.scale.set(w, w / 4, 1); sp.position.y = y;
+  parent.add(sp);
+}
+
+mesh(box(1500, 20, 1200), '#79c45f', 0, -10, 0);
+mesh(cyl(130, 140, 6), '#c99a5b', 0, 1, 0);
+for (let i = 0; i < 44; i++) {
+  const a = i / 44 * Math.PI * 2, x = Math.cos(a) * 690, z = Math.sin(a) * 540, h = 40 + (i % 3) * 14;
+  mesh(cyl(8, 11, h), '#8a5a33', x, h / 2, z);
+  mesh(new T.ConeGeometry(34, 75, 8), i % 2 ? '#2f8f4a' : '#48a84f', x, h + 30, z);
+}
+
+function makeBase(p) {
+  const g = new T.Group(), c = COLORS[p.slot], [x, y] = BASES[p.slot];
+  g.position.set(wx(x), 0, wz(y));
+  mesh(box(190, 5, 155), c, 0, 2, 0, g);
+  for (const sx of [-92, 92]) for (const sz of [-74, 74]) mesh(cyl(5, 5, 50), '#fff', sx, 25, sz, g);
+  mesh(box(190, 26, 6), c, 0, 17, -75, g);
+  mesh(cyl(24, 24, 6), '#43e08a', -70, 7, 60, g);
+  mesh(cyl(24, 24, 6), '#ff79c6', 70, 7, 60, g);
+  label('🛡️ 보호막', 32, g, 70); g.children[g.children.length - 1].position.set(-70, 32, 60);
+  label('👟 100', 32, g, 70); g.children[g.children.length - 1].position.set(70, 32, 60);
+  label(p.name + '의 둥지', 90, g, 150);
+  g.userData.dome = mesh(new T.SphereGeometry(125, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), '#7ddfff', 0, 0, 0, g, { transparent: true, opacity: .28, depthWrite: false });
+  g.userData.dome.castShadow = false;
+  return g;
+}
+function makePlayer(p) {
+  const g = new T.Group(), c = COLORS[p.slot];
+  mesh(box(22, 24, 15), c, 0, 26, 0, g);
+  mesh(box(20, 18, 18), '#ffd9b3', 0, 48, 0, g);
+  for (const s of [-5, 5]) mesh(ball(2), '#222', s, 50, 9.5, g);
+  mesh(box(22, 6, 20), c, 0, 60, 0, g);
+  g.userData.limbs = [[-6, 14, 8], [6, 14, 8], [-15, 36, 6], [15, 36, 6]].map(([x, y, w]) => {
+    const pivot = new T.Group();
+    pivot.position.set(x, y, 0); g.add(pivot);
+    mesh(box(w, 16, w), w > 7 ? '#34406b' : '#ffd9b3', 0, -7, 0, pivot);
+    return pivot;
+  });
+  label((p.id === socket.id ? '▼ ' : '') + p.name, 80, g);
+  return g;
+}
+function makeEgg(e) {
+  const g = new T.Group(), color = ['', '#fff4d6', '#4aa8ff', '#ffbe1e'][e.lv];
+  const m = mesh(ball(9 + e.lv * 2), color, 0, 15, 0, g, { emissive: color, emissiveIntensity: e.lv === 3 ? .4 : .12 });
+  m.scale.y = 1.35;
+  label('★'.repeat(e.lv), 42, g, 55);
+  return g;
+}
+const fox = new T.Group();
+mesh(box(22, 20, 36), '#f07a2a', 0, 20, 0, fox);
+mesh(box(22, 18, 18), '#f07a2a', 0, 33, 23, fox);
+mesh(box(10, 8, 8), '#fff', 0, 29, 35, fox);
+for (const s of [-7, 7]) mesh(new T.ConeGeometry(5, 12, 4), '#5a2b10', s, 48, 22, fox);
+mesh(box(10, 10, 26), '#fff0dc', 0, 26, -28, fox);
+for (const x of [-7, 7]) for (const z of [-12, 12]) mesh(box(6, 12, 6), '#5a2b10', x, 6, z, fox);
+scene.add(fox);
+
+const objs = new Map();
+function get(key, make) {
+  let o = objs.get(key);
+  if (!o) { o = make(); o.userData.fresh = true; scene.add(o); objs.set(key, o); }
+  return o;
+}
+function place(o, x, y) {
+  const tx = wx(x), tz = wz(y), k = o.userData.fresh ? 1 : .3;
+  const dx = tx - o.position.x, dz = tz - o.position.z;
+  o.userData.fresh = false;
+  o.position.x += dx * k; o.position.z += dz * k;
+  return [dx, dz];
+}
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+function draw(time) {
   requestAnimationFrame(draw);
-  ctx.fillStyle = '#7cc66b'; ctx.fillRect(0, 0, 1200, 900);
-  if (!state) return;
-  oval(600, 450, 130, 130, '#c99a5b');
-  for (const p of state.players) {
-    const [x, y] = BASES[p.slot];
-    ctx.fillStyle = COLORS[p.slot] + '99'; ctx.fillRect(x - 95, y - 75, 190, 155);
-    if (p.shield) { ctx.strokeStyle = '#7df'; ctx.lineWidth = 8; ctx.strokeRect(x - 100, y - 80, 200, 165); }
-    text(p.name + '의 둥지', x, y - 55);
-    text('🛡️', x - 70, y + 60, 30); text('👟100', x + 70, y + 60);
+  const seen = new Set();
+  let me = null;
+  if (state) {
+    for (const p of state.players) {
+      const bk = 'b' + p.id, pk = 'p' + p.id;
+      const b = get(bk, () => makeBase(p));
+      b.userData.dome.visible = p.shield;
+      const o = get(pk, () => makePlayer(p));
+      const [dx, dz] = place(o, p.x, p.y);
+      const moving = Math.hypot(dx, dz) > 2;
+      if (moving) o.rotation.y = Math.atan2(dx, dz);
+      o.userData.limbs.forEach((l, i) => l.rotation.x = moving ? Math.sin(time / 90) * (i === 0 || i === 3 ? .8 : -.8) : 0);
+      seen.add(bk).add(pk);
+      if (p.id === socket.id) me = p;
+    }
+    for (const e of state.eggs) {
+      const k = 'e' + e.id, o = get(k, () => makeEgg(e));
+      place(o, e.x, e.y);
+      const held = state.players.some(p => Math.abs(p.x - e.x) < 1 && Math.abs(p.y - 30 - e.y) < 1);
+      if (held) { o.position.z += 30; o.position.y = 62; } else o.position.y = Math.sin(time / 300 + e.id) * 2 + 3;
+      seen.add(k);
+    }
+    const [dx, dz] = place(fox, state.fox.x, state.fox.y);
+    if (Math.hypot(dx, dz) > .5) fox.rotation.y = Math.atan2(dx, dz);
+    const t = state.left;
+    if (me) $('hud').textContent = `⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}   💰 ${me.coins}   🏆 ${me.score}`;
+  } else $('hud').textContent = '';
+  for (const [k, o] of objs) if (!seen.has(k)) {
+    scene.remove(o); objs.delete(k);
+    o.traverse(c => { c.geometry && !c.isSprite && c.geometry.dispose(); c.material && (c.material.map && c.material.map.dispose(), c.material.dispose()); });
   }
-  for (const e of state.eggs) {
-    const c = ['', '#fff4d6', '#55aaff', '#ffbe1e'][e.lv];
-    oval(e.x, e.y, 11 + e.lv, 14 + e.lv, c);
-    text('★'.repeat(e.lv), e.x, e.y, 9);
-  }
-  for (const p of state.players) {
-    const s = shown[p.id] ||= { x: p.x, y: p.y };
-    s.x += (p.x - s.x) * .35; s.y += (p.y - s.y) * .35;
-    oval(s.x, s.y, 18, 18, COLORS[p.slot]);
-    text('•ᴗ•', s.x, s.y, 14);
-    text((p.id === socket.id ? '▼ ' : '') + p.name, s.x, s.y + 30, 15);
-  }
-  text('🦊', state.fox.x, state.fox.y, 42);
-  const me = state.players.find(p => p.id === socket.id);
-  const t = state.left;
-  if (me) text(`⏱ ${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}   💰 ${me.coins}   🏆 ${me.score}`, 600, 25, 26);
+  fox.visible = !!state;
+  const self = me && objs.get('p' + me.id);
+  const x = self ? self.position.x : 0, z = self ? self.position.z : 0;
+  const far = self ? Math.max(1, .9 / camera.aspect) : 2.6;
+  camera.position.set(x, 330 * far, z + 330 * far);
+  camera.lookAt(x, 0, z);
+  renderer.render(scene, camera);
 }
-draw();
+requestAnimationFrame(draw);
 </script></body></html>
