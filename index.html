@@ -21,7 +21,7 @@ button{background:#ffd54f;border:0;font-weight:bold;cursor:pointer}
 <button id="make">방 만들기</button>
 <input id="code" maxlength="4" placeholder="방 코드 4글자">
 <button id="join">참가하기</button></div>
-<div class="box" id="lobby" hidden><h2>방 코드 <span id="rc"></span></h2><div id="list"></div><button id="go">게임 시작 (5분)</button><p>이동: 방향키/WASD/화면 끌기<br>행동: 스페이스/E/행동 버튼</p></div>
+<div class="box" id="lobby" hidden><h2>방 코드 <span id="rc"></span></h2><div id="list"></div><button id="go">게임 시작 (7분)</button><p>이동: 방향키/WASD/화면 끌기<br>행동: 스페이스/E/행동 버튼<br>알 훔치기 → 둥지 → 부화 → 펫이 코인!<br>🏃 러닝머신에 서면 속도 상승<br>알 든 친구 옆에서 행동하면 뿅망치</p></div>
 <div class="box" id="quiz" hidden><h3 id="q"></h3><div id="ch"></div></div>
 <div id="hud"></div>
 <div id="msg" hidden></div>
@@ -31,7 +31,7 @@ button{background:#ffd54f;border:0;font-weight:bold;cursor:pointer}
 <script>
 const $ = id => document.getElementById(id);
 const socket = io();
-const BASES = [[130,130],[600,110],[1070,130],[130,770],[600,790],[1070,770]];
+const BASES = [[120,150],[330,150],[120,450],[330,450],[120,750],[330,750]];
 const COLORS = ['#ef5350','#42a5f5','#ffca28','#ab47bc','#ff7043','#26c6da'];
 let state = null, timer;
 const show = (id, on) => $(id).hidden = !on;
@@ -93,14 +93,14 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 const scene = new T.Scene();
 scene.background = new T.Color('#9bdcff');
-scene.fog = new T.Fog('#9bdcff', 1100, 2200);
-const camera = new T.PerspectiveCamera(50, 1, 1, 3000);
+scene.fog = new T.Fog('#9bdcff', 1800, 6000);
+const camera = new T.PerspectiveCamera(50, 1, 1, 7000);
 scene.add(new T.HemisphereLight('#ffffff', '#5a8a4a', .75));
 const sun = new T.DirectionalLight('#fff2cc', .7);
 sun.position.set(300, 700, 200);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -800, right: 800, top: 700, bottom: -700, far: 1600 });
+Object.assign(sun.shadow.camera, { left: -1500, right: 1500, top: 700, bottom: -700, far: 2200 });
 scene.add(sun);
 
 const mat = (color, o) => new T.MeshLambertMaterial({ color, ...o });
@@ -114,7 +114,7 @@ function mesh(geo, color, x, y, z, parent = scene, o) {
 const box = (w, h, d) => new T.BoxGeometry(w, h, d);
 const ball = r => new T.SphereGeometry(r, 18, 14);
 const cyl = (a, b, h) => new T.CylinderGeometry(a, b, h, 24);
-const wx = x => x - 600, wz = y => y - 450;
+const wx = x => x - 1400, wz = y => y - 450;
 
 function label(text, y, parent, w = 90) {
   const c = document.createElement('canvas');
@@ -128,14 +128,19 @@ function label(text, y, parent, w = 90) {
   parent.add(sp);
 }
 
-mesh(box(1500, 20, 1200), '#79c45f', 0, -10, 0);
-mesh(cyl(130, 140, 6), '#c99a5b', 0, 1, 0);
-for (let i = 0; i < 44; i++) {
-  const a = i / 44 * Math.PI * 2, x = Math.cos(a) * 690, z = Math.sin(a) * 540, h = 40 + (i % 3) * 14;
-  mesh(cyl(8, 11, h), '#8a5a33', x, h / 2, z);
-  mesh(new T.ConeGeometry(34, 75, 8), i % 2 ? '#2f8f4a' : '#48a84f', x, h + 30, z);
-}
-
+mesh(box(600, 20, 1000), '#d9c08f', wx(250), -10, 0);
+[['🌿 초원', '#79c45f', 500, 1200, '#48a84f', 200], ['❄️ 설산', '#e8f4ff', 1200, 1950, '#8fc7c2', 270], ['🌋 화산', '#6b4a4a', 1950, 2800, '#d9482b', 340]].forEach(([name, ground, a, b, tree, need]) => {
+  mesh(box(b - a, 20, 1000), ground, wx((a + b) / 2), -10, 0);
+  for (let x = a + 40; x < b; x += 110) for (const z of [-520, 520]) {
+    mesh(cyl(8, 11, 50), '#8a5a33', wx(x), 25, z);
+    mesh(new T.ConeGeometry(36, 80, 8), tree, wx(x), 85, z);
+  }
+  const sign = new T.Group();
+  sign.position.set(wx((a + b) / 2), 0, -300);
+  label(`${name} · 추천 속도 ${need}`, 60, sign, 280);
+  scene.add(sign);
+  mesh(cyl(110, 120, 6), '#c99a5b', wx([850, 1550, 2350][(need - 200) / 70]), 1, 0);
+});
 function makeBase(p) {
   const g = new T.Group(), c = COLORS[p.slot], [x, y] = BASES[p.slot];
   g.position.set(wx(x), 0, wz(y));
@@ -143,9 +148,10 @@ function makeBase(p) {
   for (const sx of [-92, 92]) for (const sz of [-74, 74]) mesh(cyl(5, 5, 50), '#fff', sx, 25, sz, g);
   mesh(box(190, 26, 6), c, 0, 17, -75, g);
   mesh(cyl(24, 24, 6), '#43e08a', -70, 7, 60, g);
-  mesh(cyl(24, 24, 6), '#ff79c6', 70, 7, 60, g);
+  mesh(box(44, 10, 62), '#444', 70, 7, 55, g);
+  mesh(box(44, 26, 6), '#ff79c6', 70, 24, 25, g);
   label('🛡️ 보호막', 32, g, 70); g.children[g.children.length - 1].position.set(-70, 32, 60);
-  label('👟 100', 32, g, 70); g.children[g.children.length - 1].position.set(70, 32, 60);
+  label('🏃 훈련', 45, g, 70); g.children[g.children.length - 1].position.set(70, 32, 60);
   label(p.name + '의 둥지', 90, g, 150);
   g.userData.dome = mesh(new T.SphereGeometry(125, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), '#7ddfff', 0, 0, 0, g, { transparent: true, opacity: .28, depthWrite: false });
   g.userData.dome.castShadow = false;
@@ -166,21 +172,32 @@ function makePlayer(p) {
   label((p.id === socket.id ? '▼ ' : '') + p.name, 80, g);
   return g;
 }
-function makeEgg(e) {
-  const g = new T.Group(), color = ['', '#fff4d6', '#4aa8ff', '#ffbe1e'][e.lv];
-  const m = mesh(ball(9 + e.lv * 2), color, 0, 15, 0, g, { emissive: color, emissiveIntensity: e.lv === 3 ? .4 : .12 });
-  m.scale.y = 1.35;
-  label('★'.repeat(e.lv), 42, g, 55);
+function makeAnimal(color, size) {
+  const g = new T.Group(), a = new T.Group();
+  g.add(a);
+  mesh(box(22, 20, 32), color, 0, 20, 0, a);
+  mesh(box(20, 18, 18), color, 0, 34, 20, a);
+  mesh(box(9, 6, 8), '#ffb300', 0, 30, 33, a);
+  for (const s of [-6, 6]) { mesh(ball(2.5), '#111', s, 37, 30, a); mesh(new T.ConeGeometry(4, 11, 4), color, s, 48, 18, a); mesh(box(6, 12, 6), '#5a3b20', s, 6, 6, a); mesh(box(6, 12, 6), '#5a3b20', s, 6, -10, a); }
+  a.scale.setScalar(size);
   return g;
 }
-const fox = new T.Group();
-mesh(box(22, 20, 36), '#f07a2a', 0, 20, 0, fox);
-mesh(box(22, 18, 18), '#f07a2a', 0, 33, 23, fox);
-mesh(box(10, 8, 8), '#fff', 0, 29, 35, fox);
-for (const s of [-7, 7]) mesh(new T.ConeGeometry(5, 12, 4), '#5a2b10', s, 48, 22, fox);
-mesh(box(10, 10, 26), '#fff0dc', 0, 26, -28, fox);
-for (const x of [-7, 7]) for (const z of [-12, 12]) mesh(box(6, 12, 6), '#5a2b10', x, 6, z, fox);
-scene.add(fox);
+const PETS = ['', '#ffe066', '#9fd4ff', '#ff5a36'];
+function makeEgg(e) {
+  const color = ['', '#fff4d6', '#4aa8ff', '#ffbe1e'][e.lv];
+  if (e.pet) { const g = makeAnimal(PETS[e.lv], .6 + e.lv * .12); label('+' + [0, 1, 3, 8][e.lv] + '/초', 55, g, 55); return g; }
+  const g = new T.Group();
+  const m = mesh(ball(9 + e.lv * 2), color, 0, 15, 0, g, { emissive: color, emissiveIntensity: e.lv === 3 ? .4 : .12 });
+  m.scale.y = 1.35;
+  label(e.t > 0 ? `⏳${e.t}` : e.t === 0 ? '🐣 부화!' : '★'.repeat(e.lv), 42, g, 60);
+  return g;
+}
+const guards = [['#ffffff', 1.8, '🐔 대장닭'], ['#35507a', 2.2, '🐧 얼음펭귄'], ['#b3261e', 2.8, '🐲 불꽃용']].map(([c, s, name]) => {
+  const g = makeAnimal(c, s);
+  label(name, 55 * s, g, 120);
+  scene.add(g);
+  return g;
+});
 
 const objs = new Map();
 function get(key, make) {
@@ -220,25 +237,26 @@ function draw(time) {
       if (p.id === socket.id) me = p;
     }
     for (const e of state.eggs) {
-      const k = 'e' + e.id, o = get(k, () => makeEgg(e));
+      const k = 'e' + e.id + '-' + e.pet + e.t, o = get(k, () => makeEgg(e));
       place(o, e.x, e.y);
-      const held = state.players.some(p => Math.abs(p.x - e.x) < 1 && Math.abs(p.y - 30 - e.y) < 1);
-      if (held) { o.position.z += 30; o.position.y = 62; } else o.position.y = Math.sin(time / 300 + e.id) * 2 + 3;
+      if (e.held) { o.position.z += 30; o.position.y = 62; } else o.position.y = Math.sin(time / 300 + e.id) * 2 + 3;
       seen.add(k);
     }
-    const [dx, dz] = place(fox, state.fox.x, state.fox.y);
-    if (Math.hypot(dx, dz) > .5) fox.rotation.y = Math.atan2(dx, dz);
+    state.guards.forEach((q, i) => {
+      const [dx, dz] = place(guards[i], q.x, q.y);
+      if (Math.hypot(dx, dz) > .5) guards[i].rotation.y = Math.atan2(dx, dz);
+    });
     const t = state.left;
-    if (me) $('hud').textContent = `⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}   💰 ${me.coins}   🏆 ${me.score}`;
+    if (me) $('hud').textContent = `⏱ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}   💰 ${me.coins}   🏆 ${me.score}   👟 ${me.speed}`;
   } else $('hud').textContent = '';
   for (const [k, o] of objs) if (!seen.has(k)) {
     scene.remove(o); objs.delete(k);
     o.traverse(c => { c.geometry && !c.isSprite && c.geometry.dispose(); c.material && (c.material.map && c.material.map.dispose(), c.material.dispose()); });
   }
-  fox.visible = !!state;
+  guards.forEach(g => g.visible = !!state);
   const self = me && objs.get('p' + me.id);
   const x = self ? self.position.x : 0, z = self ? self.position.z : 0;
-  const far = self ? Math.max(1, .9 / camera.aspect) : 2.6;
+  const far = self ? Math.max(1, .9 / camera.aspect) : 5.5;
   camera.position.set(x, 330 * far, z + 330 * far);
   camera.lookAt(x, 0, z);
   renderer.render(scene, camera);
