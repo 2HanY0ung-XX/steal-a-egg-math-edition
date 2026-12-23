@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>평균 알 대작전</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+body{margin:0;background:#2b2350;color:#222;height:100dvh;overflow:hidden;touch-action:none}
+canvas{width:100%;height:100%;object-fit:contain}
+.box{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,420px);max-height:92dvh;overflow:auto;background:#fff8e6;border:5px solid #ffb300;border-radius:22px;padding:18px;text-align:center}
+input,button{width:100%;margin:5px 0;padding:11px;font-size:17px;border-radius:12px;border:2px solid #ccc}
+button{background:#ffd54f;border:0;font-weight:bold;cursor:pointer}
+#msg{position:fixed;top:44px;left:50%;transform:translateX(-50%);background:#fff;padding:8px 16px;border-radius:20px;width:max-content;max-width:92vw;z-index:5}
+#act{position:fixed;right:18px;bottom:18px;width:96px;height:96px;border-radius:50%}
+[hidden]{display:none!important}
+</style></head><body>
+<canvas id="cv" width="1200" height="900"></canvas>
+<div class="box" id="menu"><h2>🥚 평균 알 대작전</h2>
+<input id="name" maxlength="8" placeholder="닉네임">
+<button id="make">방 만들기</button>
+<input id="code" maxlength="4" placeholder="방 코드 4글자">
+<button id="join">참가하기</button></div>
+<div class="box" id="lobby" hidden><h2>방 코드 <span id="rc"></span></h2><div id="list"></div><button id="go">게임 시작 (5분)</button><p>이동: 방향키/WASD/화면 끌기<br>행동: 스페이스/E/행동 버튼</p></div>
+<div class="box" id="quiz" hidden><h3 id="q"></h3><div id="ch"></div></div>
+<div id="msg" hidden></div>
+<button id="act" hidden>행동</button>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const socket = io(), ctx = $('cv').getContext('2d');
+const BASES = [[130,130],[600,110],[1070,130],[130,770],[600,790],[1070,770]];
+const COLORS = ['#ef5350','#42a5f5','#ffca28','#ab47bc','#ff7043','#26c6da'];
+let state = null, shown = {}, timer;
+const show = (id, on) => $(id).hidden = !on;
+function toast(t) { $('msg').textContent = t; show('msg', true); clearTimeout(timer); timer = setTimeout(() => show('msg', false), 3500); }
+$('make').onclick = () => socket.emit('join', { name: $('name').value, create: true });
+$('join').onclick = () => socket.emit('join', { name: $('name').value, code: $('code').value });
+$('go').onclick = () => socket.emit('start');
+socket.on('msg', toast);
+socket.on('lobby', r => {
+  show('menu', false); show('lobby', !r.playing);
+  $('rc').textContent = r.code;
+  $('list').textContent = r.players.map(p => (p.id === r.host ? '👑 ' : '🐣 ') + p.name).join('   ');
+  show('go', r.host === socket.id);
+});
+socket.on('start', () => { shown = {}; show('lobby', false); show('act', true); });
+socket.on('state', s => state = s);
+socket.on('ask', d => {
+  stop(); $('q').textContent = d.q; $('ch').textContent = '';
+  d.choices.forEach((c, i) => {
+    const b = document.createElement('button');
+    b.textContent = c;
+    b.onclick = () => { socket.emit('answer', i); show('quiz', false); };
+    $('ch').append(b);
+  });
+  show('quiz', true);
+});
+socket.on('close', () => show('quiz', false));
+socket.on('over', list => {
+  state = null; show('act', false); show('quiz', false);
+  toast('🏆 ' + list.map((p, i) => `${i+1}위 ${p.name} ${p.score}점`).join(' / '));
+});
+socket.on('disconnect', () => { toast('연결이 끊겼어요. 새로고침 해 주세요'); });
+
+const keys = new Set();
+let drag = null;
+const move = (x, y) => socket.emit('move', { x, y });
+function stop() { keys.clear(); drag = null; move(0, 0); }
+function keyMove() {
+  const h = (...k) => k.some(c => keys.has(c)) ? 1 : 0;
+  move(h('ArrowRight','KeyD') - h('ArrowLeft','KeyA'), h('ArrowDown','KeyS') - h('ArrowUp','KeyW'));
+}
+onkeydown = e => {
+  if (!state || e.target.tagName === 'INPUT') return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (e.code === 'Space' || e.code === 'KeyE') return socket.emit('action');
+  keys.add(e.code); keyMove();
+};
+onkeyup = e => { if (keys.delete(e.code)) keyMove(); };
+onblur = stop;
+$('cv').onpointerdown = e => { drag = { x: e.clientX, y: e.clientY }; $('cv').setPointerCapture(e.pointerId); };
+$('cv').onpointermove = e => { if (drag) move((e.clientX - drag.x) / 40, (e.clientY - drag.y) / 40); };
+$('cv').onpointerup = $('cv').onpointercancel = stop;
+$('act').onpointerdown = () => socket.emit('action');
+
+function text(t, x, y, size = 18, color = '#fff') {
+  ctx.font = `bold ${size}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 4; ctx.strokeStyle = '#0008'; ctx.strokeText(t, x, y);
+  ctx.fillStyle = color; ctx.fillText(t, x, y);
+}
+function oval(x, y, rx, ry, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fill(); }
+function draw() {
+  requestAnimationFrame(draw);
+  ctx.fillStyle = '#7cc66b'; ctx.fillRect(0, 0, 1200, 900);
+  if (!state) return;
+  oval(600, 450, 130, 130, '#c99a5b');
+  for (const p of state.players) {
+    const [x, y] = BASES[p.slot];
+    ctx.fillStyle = COLORS[p.slot] + '99'; ctx.fillRect(x - 95, y - 75, 190, 155);
+    if (p.shield) { ctx.strokeStyle = '#7df'; ctx.lineWidth = 8; ctx.strokeRect(x - 100, y - 80, 200, 165); }
+    text(p.name + '의 둥지', x, y - 55);
+    text('🛡️', x - 70, y + 60, 30); text('👟100', x + 70, y + 60);
+  }
+  for (const e of state.eggs) {
+    const c = ['', '#fff4d6', '#55aaff', '#ffbe1e'][e.lv];
+    oval(e.x, e.y, 11 + e.lv, 14 + e.lv, c);
+    text('★'.repeat(e.lv), e.x, e.y, 9);
+  }
+  for (const p of state.players) {
+    const s = shown[p.id] ||= { x: p.x, y: p.y };
+    s.x += (p.x - s.x) * .35; s.y += (p.y - s.y) * .35;
+    oval(s.x, s.y, 18, 18, COLORS[p.slot]);
+    text('•ᴗ•', s.x, s.y, 14);
+    text((p.id === socket.id ? '▼ ' : '') + p.name, s.x, s.y + 30, 15);
+  }
+  text('🦊', state.fox.x, state.fox.y, 42);
+  const me = state.players.find(p => p.id === socket.id);
+  const t = state.left;
+  if (me) text(`⏱ ${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}   💰 ${me.coins}   🏆 ${me.score}`, 600, 25, 26);
+}
+draw();
+</script></body></html>
